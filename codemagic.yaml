@@ -1,11 +1,13 @@
 # Codemagic 构建配置 —— 不需要证书、不需要开发者账号
 #
 # 输出：TeslaDrug-unsigned.ipa（未签名，巨魔 TrollStore 会自己重签）
-# 用法：Codemagic → 应用 → Start new build，构建配置选 codemagic.yaml
 #
-# 这个脚本先试 -scheme，失败自动退回 -target（手写 pbxproj 时 Xcode
-# 有时候认不出 shared scheme，-target 不依赖 scheme）。两次都失败会把
-# 日志尾部直接打出来。
+# 关键：不再走 xcodebuild + .xcodeproj。
+# 手写的 project.pbxproj 在真 Xcode 上不一定被接受（scheme/工程损坏都会让
+# xcodebuild 直接退出），而这里完全不需要它 —— 直接调 swiftc，把 15 个
+# Swift 源文件编成一个 arm64 可执行文件，再手工拼 .app 目录。
+# Mac 上 iOS SDK、链接器、SwiftUI/UIKit 都是现成的，这条路绕开了所有
+# 工程文件格式问题。
 
 workflows:
   ios-unsigned:
@@ -14,69 +16,65 @@ workflows:
     max_build_duration: 30
     environment:
       xcode: latest
-      vars:
-        SCHEME: TeslaDrug
     scripts:
-      - name: Build and package
+      - name: Build with swiftc
         script: |
-          set -euo pipefail
+          set -euxo pipefail
+          cd "$CM_BUILD_DIR"
 
           echo "=== 环境 ==="
           xcodebuild -version
-          echo "CM_BUILD_DIR=$CM_BUILD_DIR"
-          cd "$CM_BUILD_DIR"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK=$SDK"
+          xcrun --sdk iphoneos --show-sdk-version
 
-          echo "=== 工程信息（scheme 列表）==="
-          xcodebuild -list -project TeslaDrug.xcodeproj || true
+          echo "=== 源文件 ==="
+          SRCS=$(find TeslaDrug -name '*.swift' | sort)
+          echo "$SRCS"
+          COUNT=$(echo "$SRCS" | wc -l | tr -d ' ')
+          echo "共 $COUNT 个 Swift 文件"
 
-          COMMON=(
-            -project TeslaDrug.xcodeproj
-            -configuration Release
-            -sdk iphoneos
-            -derivedDataPath "$CM_BUILD_DIR/build"
-            CODE_SIGNING_ALLOWED=NO
-            CODE_SIGNING_REQUIRED=NO
-          )
-
-          echo "=== 尝试 1：-scheme $SCHEME ==="
-          set +e
-          xcodebuild "${COMMON[@]}" -scheme "$SCHEME" build > "$CM_BUILD_DIR/scheme.log" 2>&1
-          RC=$?
-          set -e
-          if [ $RC -ne 0 ]; then
-            echo "scheme 方式失败（rc=$RC），日志尾部："
-            tail -50 "$CM_BUILD_DIR/scheme.log" || true
-            echo ""
-            echo "=== 尝试 2：-target $SCHEME ==="
-            set +e
-            xcodebuild "${COMMON[@]}" -target "$SCHEME" build > "$CM_BUILD_DIR/target.log" 2>&1
-            RC2=$?
-            set -e
-            if [ $RC2 -ne 0 ]; then
-              echo "target 方式也失败（rc=$RC2），日志尾部："
-              tail -60 "$CM_BUILD_DIR/target.log" || true
-              exit 1
-            fi
+          echo "=== 准备 .app 目录 ==="
+          rm -rf out
+          APP="out/Payload/TeslaDrug.app"
+          mkdir -p "$APP"
+          cp TeslaDrug/Info.plist "$APP/Info.plist"
+          if [ -d TeslaDrug/Assets.xcassets ]; then
+            cp -R TeslaDrug/Assets.xcassets "$APP/"
           fi
 
-          echo "=== 找产物 ==="
-          find "$CM_BUILD_DIR/build" -maxdepth 6 -name "*.app" -type d -print || true
-          APP=$(find "$CM_BUILD_DIR/build" -maxdepth 6 -name "$SCHEME.app" -type d | head -1)
-          if [ -z "$APP" ]; then
-            echo "没找到 $SCHEME.app，build 目录结构："
-            find "$CM_BUILD_DIR/build" -maxdepth 6 -type d | head -60
-            exit 1
-          fi
-          echo "APP=$APP"
+          echo "=== 编译（这一步出错就是代码问题，会直接列出 error）==="
+          swiftc \
+            -sdk "$SDK" \
+            -target arm64-apple-ios17.0 \
+            -swift-version 5 \
+            -O \
+            -parse-as-library \
+            -module-name TeslaDrug \
+            -o "$APP/TeslaDrug" \
+            $SRCS \
+            -framework SwiftUI \
+            -framework UIKit \
+            -framework Foundation \
+            -framework Network \
+            -framework AVFoundation \
+            -framework Combine \
+            -framework CryptoKit \
+            -Xlinker -rpath -Xlinker /usr/lib/swift
+
+          echo "=== 产物 ==="
+          file "$APP/TeslaDrug"
+          ls -la "$APP"
+
+          echo "=== ad-hoc 签名（TrollStore 会自己重签，这一步只是让包结构完整）==="
+          codesign -f -s - "$APP" || true
+          codesign -dv "$APP" 2>&1 || true
 
           echo "=== 打成 ipa ==="
-          rm -rf "$CM_BUILD_DIR/out"
-          mkdir -p "$CM_BUILD_DIR/out/Payload"
-          cp -R "$APP" "$CM_BUILD_DIR/out/Payload/"
-          cd "$CM_BUILD_DIR/out"
-          zip -qry "$SCHEME-unsigned.ipa" Payload
+          cd out
+          zip -qry TeslaDrug-unsigned.ipa Payload
           ls -lh
-          echo "OK: $CM_BUILD_DIR/out/$SCHEME-unsigned.ipa"
+          echo "OK: $CM_BUILD_DIR/out/TeslaDrug-unsigned.ipa"
 
     artifacts:
       - out/*.ipa
