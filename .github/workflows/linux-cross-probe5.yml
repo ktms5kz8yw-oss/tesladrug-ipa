@@ -1,0 +1,65 @@
+﻿name: linux-cross-probe5
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift 5.8
+        run: |
+          set -eux
+          cd /opt
+          sudo curl -fsSL -o s58.tgz https://download.swift.org/swift-5.8-release/ubuntu2204/swift-5.8-RELEASE/swift-5.8-RELEASE-ubuntu22.04.tar.gz
+          sudo tar xzf s58.tgz && sudo mv swift-5.8-RELEASE-ubuntu22.04 swift58
+          echo "/opt/swift58/usr/bin" >> $GITHUB_PATH
+
+      - name: iOS SDK
+        run: |
+          set -eux
+          git clone --depth 1 https://github.com/theos/sdks.git /opt/sdks
+
+      - name: 打补丁（版本串 + 移走 Linux 专用头 + 去重复 modulemap）
+        run: |
+          set -eux
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          R=/opt/swift58/usr/lib/swift
+
+          # 1) 统一 interface 里的编译器版本串
+          sudo find $SDK -name '*.swiftinterface' -print0 | \
+            sudo xargs -0 sed -i 's|^// swift-compiler-version:.*|// swift-compiler-version: Swift version 5.8 (swift-5.8-RELEASE)|'
+
+          # 2) 关键：工具链自带的 CoreFoundation/Block/Dispatch 头会盖住 SDK 的，
+          #    它们是给 Linux Foundation 用的，里面有 SDK 里不存在的 CFPriv.h。
+          #    编 iOS 目标时必须让 SDK 的那份生效。
+          for d in CoreFoundation Block Dispatch os; do
+            if [ -d "$R/$d" ]; then sudo mv "$R/$d" "$R/_linuxonly_$d"; echo "moved $d"; fi
+          done
+
+          # 3) 去掉跟工具链冲突的 modulemap
+          sudo rm -f $SDK/usr/include/dispatch/module.modulemap || true
+
+      - name: SwiftUI 编译测试
+        run: |
+          set -eux
+          export PATH=/opt/swift58/usr/bin:$PATH
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          mkdir -p /tmp/t && cd /tmp/t
+          cat > c.swift <<'EOF'
+          import SwiftUI
+          @main struct App: SwiftUI.App {
+            var body: some Scene { WindowGroup { Text("hi").padding() } }
+          }
+          EOF
+          set +e
+          swiftc -target arm64-apple-ios16.0 -sdk $SDK -O -emit-executable \
+            -Xfrontend -disable-availability-checking \
+            -Xcc -isysroot -Xcc $SDK \
+            -I $SDK/usr/lib/swift \
+            -o c c.swift -framework SwiftUI 2>&1 | tail -30
+          set -e
+          echo "--- 产物 ---"
+          file c 2>/dev/null || echo "NO BINARY"
+          ls -lh c 2>/dev/null || true
