@@ -1,0 +1,45 @@
+# Codemagic 备选方案（GitHub Actions 打不开时用）
+#
+# 用法：
+#   1. https://codemagic.io 用 GitHub 登录
+#   2. Add application → 选同一个仓库
+#   3. 构建时选 "codemagic.yaml" 作为配置来源
+#   4. 跑完在 Artifacts 里下 TeslaDrug-unsigned.ipa
+#
+# 免费额度每月 500 分钟，一次构建约 4 分钟。
+
+workflows:
+  ios-unsigned:
+    name: TeslaDrug unsigned ipa
+    instance_type: mac_mini_m2
+    max_build_duration: 25
+    environment:
+      xcode: latest
+      vars:
+        SCHEME: TeslaDrug
+    scripts:
+      - name: Build (no signing)
+        script: |
+          set -e
+          xcodebuild \
+            -project TeslaDrug.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            build
+      - name: Package ipa
+        script: |
+          set -e
+          APP="build/Build/Products/Release-iphoneos/$SCHEME.app"
+          test -d "$APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out && zip -qry "$SCHEME-unsigned.ipa" Payload
+          ls -lh "$SCHEME-unsigned.ipa"
+    artifacts:
+      - out/*.ipa

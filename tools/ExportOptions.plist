@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- development：装到自己登记的设备上，免费账号也能用，7 天有效。
+	     ad-hoc：装到已登记 UDID 的设备，需要付费账号。
+	     改 build_ipa.sh 里的 METHOD 环境变量即可，不用动这个文件。
+	     __TEAM_ID__ 会被脚本替换成真实的 Team ID。 -->
+	<key>method</key>
+	<string>__METHOD__</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>stripSwiftSymbols</key>
+	<true/>
+	<key>compileBitcode</key>
+	<false/>
+	<key>destination</key>
+	<string>export</string>
+	<key>teamID</key>
+	<string>__TEAM_ID__</string>
+</dict>
+</plist>
