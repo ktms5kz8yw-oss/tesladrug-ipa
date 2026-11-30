@@ -1,45 +1,63 @@
-# Codemagic 备选方案（GitHub Actions 打不开时用）
+# Codemagic 构建配置 —— 不需要证书、不需要开发者账号
 #
-# 用法：
-#   1. https://codemagic.io 用 GitHub 登录
-#   2. Add application → 选同一个仓库
-#   3. 构建时选 "codemagic.yaml" 作为配置来源
-#   4. 跑完在 Artifacts 里下 TeslaDrug-unsigned.ipa
-#
-# 免费额度每月 500 分钟，一次构建约 4 分钟。
+# 输出：TeslaDrug-unsigned.ipa（未签名，巨魔 TrollStore 会自己重签）
+# 用法：Codemagic → 应用 → Start new build，构建配置选 codemagic.yaml
 
 workflows:
   ios-unsigned:
     name: TeslaDrug unsigned ipa
     instance_type: mac_mini_m2
-    max_build_duration: 25
+    max_build_duration: 30
     environment:
       xcode: latest
       vars:
         SCHEME: TeslaDrug
     scripts:
-      - name: Build (no signing)
+      - name: Build and package
         script: |
-          set -e
+          set -euxo pipefail
+
+          echo "=== 环境 ==="
+          xcodebuild -version
+          echo "CM_BUILD_DIR=$CM_BUILD_DIR"
+          cd "$CM_BUILD_DIR"
+          ls -1
+
+          echo "=== 工程里的 scheme ==="
+          xcodebuild -list -project TeslaDrug.xcodeproj
+
+          echo "=== 编译（关闭签名）==="
           xcodebuild \
             -project TeslaDrug.xcodeproj \
             -scheme "$SCHEME" \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$CM_BUILD_DIR/build" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGN_ENTITLEMENTS="" \
             build
-      - name: Package ipa
-        script: |
-          set -e
-          APP="build/Build/Products/Release-iphoneos/$SCHEME.app"
-          test -d "$APP"
-          mkdir -p out/Payload
-          cp -R "$APP" out/Payload/
-          cd out && zip -qry "$SCHEME-unsigned.ipa" Payload
-          ls -lh "$SCHEME-unsigned.ipa"
+
+          echo "=== 找产物 ==="
+          find "$CM_BUILD_DIR/build" -maxdepth 6 -name "*.app" -type d -print || true
+          APP=$(find "$CM_BUILD_DIR/build" -maxdepth 6 -name "$SCHEME.app" -type d | head -1)
+
+          if [ -z "$APP" ]; then
+            echo "没有找到 $SCHEME.app，列出 build 目录结构："
+            find "$CM_BUILD_DIR/build" -maxdepth 6 -type d | head -60
+            exit 1
+          fi
+          echo "APP=$APP"
+          ls -la "$APP"
+
+          echo "=== 打成 ipa ==="
+          rm -rf "$CM_BUILD_DIR/out"
+          mkdir -p "$CM_BUILD_DIR/out/Payload"
+          cp -R "$APP" "$CM_BUILD_DIR/out/Payload/"
+          cd "$CM_BUILD_DIR/out"
+          zip -qry "$SCHEME-unsigned.ipa" Payload
+          ls -lh
+          echo "OK: $CM_BUILD_DIR/out/$SCHEME-unsigned.ipa"
+
     artifacts:
       - out/*.ipa
