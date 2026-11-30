@@ -1,0 +1,35 @@
+﻿name: build-ipa-15
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (no signing)
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild \
+            -project TeslaDrug.xcodeproj \
+            -scheme TeslaDrug \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Package
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release-iphoneos/TeslaDrug.app"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out && zip -qry TeslaDrug-unsigned.ipa Payload
+          ls -lh TeslaDrug-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TeslaDrug-ipa-15
+          path: out/TeslaDrug-unsigned.ipa
