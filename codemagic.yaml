@@ -2,6 +2,10 @@
 #
 # 输出：TeslaDrug-unsigned.ipa（未签名，巨魔 TrollStore 会自己重签）
 # 用法：Codemagic → 应用 → Start new build，构建配置选 codemagic.yaml
+#
+# 这个脚本先试 -scheme，失败自动退回 -target（手写 pbxproj 时 Xcode
+# 有时候认不出 shared scheme，-target 不依赖 scheme）。两次都失败会把
+# 日志尾部直接打出来。
 
 workflows:
   ios-unsigned:
@@ -15,40 +19,55 @@ workflows:
     scripts:
       - name: Build and package
         script: |
-          set -euxo pipefail
+          set -euo pipefail
 
           echo "=== 环境 ==="
           xcodebuild -version
           echo "CM_BUILD_DIR=$CM_BUILD_DIR"
           cd "$CM_BUILD_DIR"
-          ls -1
 
-          echo "=== 工程里的 scheme ==="
-          xcodebuild -list -project TeslaDrug.xcodeproj
+          echo "=== 工程信息（scheme 列表）==="
+          xcodebuild -list -project TeslaDrug.xcodeproj || true
 
-          echo "=== 编译（关闭签名）==="
-          xcodebuild \
-            -project TeslaDrug.xcodeproj \
-            -scheme "$SCHEME" \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath "$CM_BUILD_DIR/build" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            build
+          COMMON=(
+            -project TeslaDrug.xcodeproj
+            -configuration Release
+            -sdk iphoneos
+            -derivedDataPath "$CM_BUILD_DIR/build"
+            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_REQUIRED=NO
+          )
+
+          echo "=== 尝试 1：-scheme $SCHEME ==="
+          set +e
+          xcodebuild "${COMMON[@]}" -scheme "$SCHEME" build > "$CM_BUILD_DIR/scheme.log" 2>&1
+          RC=$?
+          set -e
+          if [ $RC -ne 0 ]; then
+            echo "scheme 方式失败（rc=$RC），日志尾部："
+            tail -50 "$CM_BUILD_DIR/scheme.log" || true
+            echo ""
+            echo "=== 尝试 2：-target $SCHEME ==="
+            set +e
+            xcodebuild "${COMMON[@]}" -target "$SCHEME" build > "$CM_BUILD_DIR/target.log" 2>&1
+            RC2=$?
+            set -e
+            if [ $RC2 -ne 0 ]; then
+              echo "target 方式也失败（rc=$RC2），日志尾部："
+              tail -60 "$CM_BUILD_DIR/target.log" || true
+              exit 1
+            fi
+          fi
 
           echo "=== 找产物 ==="
           find "$CM_BUILD_DIR/build" -maxdepth 6 -name "*.app" -type d -print || true
           APP=$(find "$CM_BUILD_DIR/build" -maxdepth 6 -name "$SCHEME.app" -type d | head -1)
-
           if [ -z "$APP" ]; then
-            echo "没有找到 $SCHEME.app，列出 build 目录结构："
+            echo "没找到 $SCHEME.app，build 目录结构："
             find "$CM_BUILD_DIR/build" -maxdepth 6 -type d | head -60
             exit 1
           fi
           echo "APP=$APP"
-          ls -la "$APP"
 
           echo "=== 打成 ipa ==="
           rm -rf "$CM_BUILD_DIR/out"
