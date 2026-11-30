@@ -1,0 +1,57 @@
+﻿name: linux-cross-probe4
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift 5.8
+        run: |
+          set -eux
+          cd /opt
+          sudo curl -fsSL -o s58.tgz https://download.swift.org/swift-5.8-release/ubuntu2204/swift-5.8-RELEASE/swift-5.8-RELEASE-ubuntu22.04.tar.gz
+          sudo tar xzf s58.tgz && sudo mv swift-5.8-RELEASE-ubuntu22.04 swift58
+          echo "/opt/swift58/usr/bin" >> $GITHUB_PATH
+
+      - name: iOS SDK
+        run: |
+          set -eux
+          git clone --depth 1 https://github.com/theos/sdks.git /opt/sdks
+
+      - name: 打补丁：统一 swiftinterface 里的编译器版本 + 去掉重复的 dispatch modulemap
+        run: |
+          set -eux
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          # SDK 的 interface 由 Apple swiftlang-5.8 生成，Linux 编译器自称 Swift version 5.8，
+          # 版本串不一致会被拒。改写成编译器自报的那个即可。
+          sudo find $SDK -name '*.swiftinterface' -print0 | \
+            sudo xargs -0 sed -i 's|^// swift-compiler-version:.*|// swift-compiler-version: Swift version 5.8 (swift-5.8-RELEASE)|'
+          echo "改了多少个：$(sudo find $SDK -name '*.swiftinterface' | wc -l)"
+          sudo head -4 $SDK/System/Library/Frameworks/SwiftUI.framework/Modules/SwiftUI.swiftmodule/arm64-apple-ios.swiftinterface 2>/dev/null || \
+            sudo find $SDK -path '*SwiftUI.swiftmodule*arm64-apple-ios.swiftinterface' -exec head -4 {} \;
+          # Dispatch 模块在工具链和 SDK 各有一份，冲突
+          sudo rm -f $SDK/usr/include/dispatch/module.modulemap || true
+
+      - name: SwiftUI 编译测试
+        run: |
+          set -eux
+          export PATH=/opt/swift58/usr/bin:$PATH
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          mkdir -p /tmp/t && cd /tmp/t
+          cat > c.swift <<'EOF'
+          import SwiftUI
+          @main struct App: SwiftUI.App {
+            var body: some Scene { WindowGroup { Text("hi").padding() } }
+          }
+          EOF
+          set +e
+          swiftc -target arm64-apple-ios16.0 -sdk $SDK -O -emit-executable \
+            -Xfrontend -disable-availability-checking \
+            -o c c.swift -framework SwiftUI 2>&1 | tail -25
+          echo "CODE=$?"
+          set -e
+          file c 2>/dev/null || echo "NO BINARY"
+          ls -lh c 2>/dev/null || true
