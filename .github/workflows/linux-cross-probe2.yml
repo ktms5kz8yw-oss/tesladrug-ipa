@@ -1,0 +1,79 @@
+﻿name: linux-cross-probe2
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 装 Swift 5.10.1 (Linux)
+        run: |
+          set -eux
+          cd /opt
+          sudo curl -fsSL -o swift.tar.gz https://download.swift.org/swift-5.10.1-release/ubuntu2204/swift-5.10.1-RELEASE/swift-5.10.1-RELEASE-ubuntu22.04.tar.gz
+          sudo tar xzf swift.tar.gz
+          sudo mv swift-5.10.1-RELEASE-ubuntu22.04 swift
+          echo "/opt/swift/usr/bin" >> $GITHUB_PATH
+
+      - name: 装 iOS SDK
+        run: |
+          set -eux
+          git clone --depth 1 https://github.com/theos/sdks.git /opt/sdks
+          echo "=== 可用 iPhoneOS SDK ==="
+          ls -d /opt/sdks/iPhoneOS*.sdk
+
+      - name: A. 纯 Swift（Foundation）
+        run: |
+          set -eux
+          export PATH=/opt/swift/usr/bin:$PATH
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          mkdir -p /tmp/t && cd /tmp/t
+          cat > a.swift <<'EOF'
+          import Foundation
+          @main struct M { static func main() { print("arm64 ios ok") } }
+          EOF
+          swiftc -target arm64-apple-ios16.5 -sdk $SDK -O -o a a.swift 2>&1 | tail -20 || true
+          echo "--- 结果 ---"
+          file a 2>/dev/null || echo "NO BINARY"
+
+      - name: B. UIKit
+        run: |
+          set -eux
+          export PATH=/opt/swift/usr/bin:$PATH
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          cd /tmp/t
+          cat > b.swift <<'EOF'
+          import UIKit
+          @main class D: UIResponder, UIApplicationDelegate { var window: UIWindow? }
+          EOF
+          swiftc -target arm64-apple-ios16.5 -sdk $SDK -O -emit-executable -o b b.swift -framework UIKit 2>&1 | tail -30 || true
+          echo "--- 结果 ---"
+          file b 2>/dev/null || echo "NO BINARY"
+
+      - name: C. SwiftUI
+        run: |
+          set -eux
+          export PATH=/opt/swift/usr/bin:$PATH
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          cd /tmp/t
+          cat > c.swift <<'EOF'
+          import SwiftUI
+          @main struct App: SwiftUI.App {
+            var body: some Scene { WindowGroup { Text("hi") } }
+          }
+          EOF
+          swiftc -target arm64-apple-ios16.5 -sdk $SDK -O -emit-executable -o c c.swift -framework SwiftUI 2>&1 | tail -40 || true
+          echo "--- 结果 ---"
+          file c 2>/dev/null || echo "NO BINARY"
+
+      - name: D. SDK 里有没有 Swift 接口
+        run: |
+          set -eux
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          echo "=== swiftmodule 目录 ==="
+          find $SDK -name "*.swiftinterface" 2>/dev/null | head -8 || true
+          find $SDK -name "*.swiftmodule" -o -name "arm64-apple-ios*.swift*" 2>/dev/null | head -8 || true
+          echo "=== SwiftUI framework ==="
+          ls $SDK/System/Library/Frameworks/SwiftUI.framework 2>/dev/null || echo "no SwiftUI.framework"
