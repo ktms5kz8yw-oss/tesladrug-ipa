@@ -1,0 +1,53 @@
+﻿name: linux-cross-probe3
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 装 Swift 5.8（必须匹配 SDK 的 5.8）
+        run: |
+          set -eux
+          cd /opt
+          sudo curl -fsSL -o swift58.tar.gz https://download.swift.org/swift-5.8-release/ubuntu2204/swift-5.8-RELEASE/swift-5.8-RELEASE-ubuntu22.04.tar.gz
+          sudo tar xzf swift58.tar.gz
+          sudo mv swift-5.8-RELEASE-ubuntu22.04 swift58
+          echo "/opt/swift58/usr/bin" >> $GITHUB_PATH
+          /opt/swift58/usr/bin/swiftc --version
+
+      - name: 装 iOS SDK
+        run: |
+          set -eux
+          git clone --depth 1 https://github.com/theos/sdks.git /opt/sdks
+          ls -d /opt/sdks/iPhoneOS*.sdk | tail -3
+
+      - name: SwiftUI 编译测试
+        run: |
+          set -eux
+          export PATH=/opt/swift58/usr/bin:$PATH
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          mkdir -p /tmp/t && cd /tmp/t
+          cat > c.swift <<'EOF'
+          import SwiftUI
+          @main struct App: SwiftUI.App {
+            var body: some Scene { WindowGroup { Text("hi").padding() } }
+          }
+          EOF
+          set +e
+          swiftc -target arm64-apple-ios16.0 -sdk $SDK -O -emit-executable -o c c.swift -framework SwiftUI 2>&1 | tail -30
+          echo "SWIFTC_EXIT=$?"
+          set -e
+          echo "--- 产物 ---"
+          file c 2>/dev/null || echo "NO BINARY"
+          ls -lh c 2>/dev/null || true
+
+      - name: 链接器探测
+        run: |
+          set -eux
+          which ld64.lld || true
+          which lld || true
+          ls /opt/swift58/usr/bin | grep -i ld | head -10 || true
+          ls /usr/bin/ld* | head -10 || true
