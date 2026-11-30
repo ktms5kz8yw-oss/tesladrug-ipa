@@ -2,12 +2,8 @@
 #
 # 输出：TeslaDrug-unsigned.ipa（未签名，巨魔 TrollStore 会自己重签）
 #
-# 关键：不再走 xcodebuild + .xcodeproj。
-# 手写的 project.pbxproj 在真 Xcode 上不一定被接受（scheme/工程损坏都会让
-# xcodebuild 直接退出），而这里完全不需要它 —— 直接调 swiftc，把 15 个
-# Swift 源文件编成一个 arm64 可执行文件，再手工拼 .app 目录。
-# Mac 上 iOS SDK、链接器、SwiftUI/UIKit 都是现成的，这条路绕开了所有
-# 工程文件格式问题。
+# 不走 xcodebuild、不依赖 project.pbxproj，直接调 swiftc 编 15 个源文件。
+# 失败时把编译器输出里的 error: 行单独抓成一块，方便一眼看到问题。
 
 workflows:
   ios-unsigned:
@@ -19,62 +15,72 @@ workflows:
     scripts:
       - name: Build with swiftc
         script: |
-          set -euxo pipefail
+          set -uo pipefail
           cd "$CM_BUILD_DIR"
 
           echo "=== 环境 ==="
-          xcodebuild -version
+          xcodebuild -version || true
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           echo "SDK=$SDK"
-          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-version || true
 
           echo "=== 源文件 ==="
           SRCS=$(find TeslaDrug -name '*.swift' | sort)
           echo "$SRCS"
-          COUNT=$(echo "$SRCS" | wc -l | tr -d ' ')
-          echo "共 $COUNT 个 Swift 文件"
+          echo "文件数：$(echo "$SRCS" | wc -l | tr -d ' ')"
 
-          echo "=== 准备 .app 目录 ==="
+          echo "=== 准备 .app ==="
           rm -rf out
           APP="out/Payload/TeslaDrug.app"
           mkdir -p "$APP"
-          cp TeslaDrug/Info.plist "$APP/Info.plist"
-          if [ -d TeslaDrug/Assets.xcassets ]; then
-            cp -R TeslaDrug/Assets.xcassets "$APP/"
-          fi
+          cp TeslaDrug/Info.plist "$APP/Info.plist" || true
 
-          echo "=== 编译（这一步出错就是代码问题，会直接列出 error）==="
+          echo "=== 编译 ==="
           swiftc \
             -sdk "$SDK" \
             -target arm64-apple-ios17.0 \
             -swift-version 5 \
-            -O \
-            -parse-as-library \
             -module-name TeslaDrug \
             -o "$APP/TeslaDrug" \
             $SRCS \
             -framework SwiftUI \
             -framework UIKit \
-            -framework Foundation \
             -framework Network \
             -framework AVFoundation \
-            -framework Combine \
-            -framework CryptoKit \
-            -Xlinker -rpath -Xlinker /usr/lib/swift
+            -Xlinker -rpath -Xlinker /usr/lib/swift \
+            > build.log 2>&1
+          RC=$?
+
+          echo ""
+          echo "################ 编译退出码 $RC ################"
+          if [ $RC -ne 0 ]; then
+            echo "################ 只有 error 行 ################"
+            grep -E "error:" build.log | head -40 || echo "(没有 error: 行)"
+            echo "################ 完整日志最后 60 行 ################"
+            tail -60 build.log
+            echo "################ 结束 ################"
+            exit 1
+          fi
 
           echo "=== 产物 ==="
           file "$APP/TeslaDrug"
           ls -la "$APP"
 
-          echo "=== ad-hoc 签名（TrollStore 会自己重签，这一步只是让包结构完整）==="
+          echo "=== 打包 ==="
           codesign -f -s - "$APP" || true
-          codesign -dv "$APP" 2>&1 || true
-
-          echo "=== 打成 ipa ==="
           cd out
           zip -qry TeslaDrug-unsigned.ipa Payload
           ls -lh
           echo "OK: $CM_BUILD_DIR/out/TeslaDrug-unsigned.ipa"
 
+      - name: Upload log on failure
+        script: |
+          if [ ! -f "$CM_BUILD_DIR/out/TeslaDrug-unsigned.ipa" ]; then
+            mkdir -p "$CM_BUILD_DIR/out"
+            cp "$CM_BUILD_DIR/build.log" "$CM_BUILD_DIR/out/build.log" 2>/dev/null || echo "no build.log" > "$CM_BUILD_DIR/out/build.log"
+          fi
+          ls -la "$CM_BUILD_DIR/out" || true
+
     artifacts:
       - out/*.ipa
+      - out/build.log
