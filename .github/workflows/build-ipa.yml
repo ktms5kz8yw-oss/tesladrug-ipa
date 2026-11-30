@@ -1,26 +1,23 @@
-name: build-ipa
+﻿name: build-ipa
 
-# 不用 Mac、不用证书、不用开发者账号。
-# 上传到 GitHub 之后自动开始编译，跑完在 Artifacts 里下载 ipa。
-
+# 涓嶇敤 Mac銆佷笉鐢ㄨ瘉涔︺€佷笉鐢ㄥ紑鍙戣€呰处鍙枫€?# 涓婁紶鍒?GitHub 涔嬪悗鑷姩寮€濮嬬紪璇戯紝璺戝畬鍦?Artifacts 閲屼笅杞?ipa銆?
 on:
-  push:          # 传上来就跑，不用手动点
-  workflow_dispatch:   # 也可以手动 Run workflow
+  push:          # 浼犱笂鏉ュ氨璺戯紝涓嶇敤鎵嬪姩鐐?  workflow_dispatch:   # 涔熷彲浠ユ墜鍔?Run workflow
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: 显示 Xcode 版本
+      - name: 鏄剧ず Xcode 鐗堟湰
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
-      - name: 编译（关闭签名）
+      - name: 缂栬瘧锛堝叧闂鍚嶏級
         run: |
           set -euo pipefail
           xcodebuild \
@@ -35,12 +32,12 @@ jobs:
             CODE_SIGN_ENTITLEMENTS="" \
             build
 
-      - name: 打成 ipa
+      - name: 鎵撴垚 ipa
         run: |
           set -euo pipefail
           APP="build/Build/Products/Release-iphoneos/TeslaDrug.app"
           if [ ! -d "$APP" ]; then
-            echo "::error::编译产物不在预期位置"
+            echo "::error::缂栬瘧浜х墿涓嶅湪棰勬湡浣嶇疆"
             find build/Build/Products -maxdepth 3 -name "*.app" || true
             exit 1
           fi
