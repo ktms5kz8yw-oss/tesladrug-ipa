@@ -1,42 +1,78 @@
-# Codemagic 构建配置 —— 不需要证书、不需要开发者账号
-# 输出：TeslaDrug-unsigned.ipa（未签名，巨魔 TrollStore 会自己重签）
+# Codemagic 构建配置
 #
-# 注意：这个文件里不要出现 heredoc 内嵌 XML —— 那会破坏 YAML 的块缩进。
-# 干净的 Info.plist 放在仓库的 build/Info.plist，构建时直接拷贝。
+# 产出两个东西：
+#   1. tesladrug-engine.tar.gz —— 越狱手机上以 root 跑的引擎（DNS 53 + HTTP 4567）
+#   2. TeslaDrug-unsigned.ipa  —— App 界面（巨魔安装）
+#
+# 都不需要证书、不需要开发者账号。
 
 workflows:
   ios-unsigned:
     name: TeslaDrug unsigned ipa
     instance_type: mac_mini_m2
-    max_build_duration: 30
+    max_build_duration: 40
     environment:
       xcode: latest
     scripts:
-      - name: Build with swiftc
+      # ─────────────── 1. root 引擎（命令行，最先编，最要紧）───────────────
+      - name: Build root engine
         script: |
           set -uo pipefail
           cd "$CM_BUILD_DIR"
-
-          echo "=== 环境 ==="
-          xcodebuild -version || true
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           echo "SDK=$SDK"
+          mkdir -p out
 
-          echo "=== 源文件 ==="
-          SRCS=$(find TeslaDrug -name '*.swift' | sort)
-          echo "$SRCS"
-          echo "文件数：$(echo "$SRCS" | wc -l | tr -d ' ')"
+          swiftc \
+            -sdk "$SDK" \
+            -target arm64-apple-ios16.0 \
+            -swift-version 5 \
+            -module-name tesladrug_engine \
+            -O \
+            -o out/tesladrug-engine \
+            engine-cli/main.swift \
+            -framework Foundation \
+            -framework Network \
+            -framework CryptoKit \
+            -Xlinker -rpath -Xlinker /usr/lib/swift \
+            > engine-build.log 2>&1
+          RC=$?
 
-          echo "=== 准备 .app ==="
-          rm -rf out
-          APP="out/Payload/TeslaDrug.app"
+          if [ $RC -ne 0 ]; then
+            echo "############### 引擎编译失败 ###############"
+            grep -E "error:" engine-build.log | head -40 || echo "(no error lines)"
+            tail -40 engine-build.log
+            exit 1
+          fi
+
+          file out/tesladrug-engine
+          ls -lh out/tesladrug-engine
+
+          echo "=== ad-hoc 签名 ==="
+          codesign -f -s - out/tesladrug-engine || true
+          codesign -dv out/tesladrug-engine 2>&1 | head -5 || true
+
+          echo "=== 打 tar.gz ==="
+          cd out
+          tar czf tesladrug-engine.tar.gz tesladrug-engine
+          ls -lh
+
+      # ─────────────── 2. App 界面 ───────────────
+      - name: Build app ipa
+        script: |
+          set -uo pipefail
+          cd "$CM_BUILD_DIR"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+
+          rm -rf appout
+          APP="appout/Payload/TeslaDrug.app"
           mkdir -p "$APP"
           cp build/Info.plist "$APP/Info.plist"
-          echo "--- Info.plist 校验 ---"
           plutil -lint "$APP/Info.plist"
-          plutil -p "$APP/Info.plist" | head -12
 
-          echo "=== 编译 ==="
+          SRCS=$(find TeslaDrug -name '*.swift' | sort)
+          echo "源文件数：$(echo "$SRCS" | wc -l | tr -d ' ')"
+
           swiftc \
             -sdk "$SDK" \
             -target arm64-apple-ios16.0 \
@@ -49,41 +85,29 @@ workflows:
             -framework Network \
             -framework AVFoundation \
             -Xlinker -rpath -Xlinker /usr/lib/swift \
-            > build.log 2>&1
+            > app-build.log 2>&1
           RC=$?
 
           if [ $RC -ne 0 ]; then
-            echo ""
-            echo "############### 只有 error 行 ###############"
-            grep -E "error:" build.log | head -50 || echo "(没有 error: 行)"
-            echo "############### 日志尾部 ###############"
-            tail -50 build.log
-            mkdir -p ci-logs
-            cp build.log ci-logs/build.log 2>/dev/null || echo "no log" > ci-logs/build.log
-            git config user.email "ci@codemagic.io" || true
-            git config user.name "codemagic-ci" || true
-            git add -f ci-logs/build.log || true
-            git commit -m "ci: build log [skip ci]" || true
-            git push origin HEAD:main && echo "日志已推送" || echo "推送失败"
+            echo "############### App 编译失败 ###############"
+            grep -E "error:" app-build.log | head -40 || echo "(no error lines)"
+            tail -40 app-build.log
             exit 1
           fi
 
-          echo "=== 产物检查 ==="
           file "$APP/TeslaDrug"
-          ls -la "$APP"
           EXE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
-          echo "CFBundleExecutable=$EXE"
-          test -f "$APP/$EXE" && echo "主二进制存在 OK" || { echo "主二进制缺失，失败"; exit 1; }
+          test -f "$APP/$EXE" && echo "主二进制 OK: $EXE" || { echo "主二进制缺失"; exit 1; }
 
-          echo "=== 签名 + 打包 ==="
           codesign -f -s - "$APP" || true
-          cd out
-          rm -f TeslaDrug-unsigned.ipa
+          cd appout
           zip -qry TeslaDrug-unsigned.ipa Payload
-          echo "--- ipa 内容 ---"
-          unzip -l TeslaDrug-unsigned.ipa | head -20
+          mv TeslaDrug-unsigned.ipa "$CM_BUILD_DIR/out/"
+          cd "$CM_BUILD_DIR/out"
+          echo "--- out 目录 ---"
           ls -lh
-          echo "OK: $CM_BUILD_DIR/out/TeslaDrug-unsigned.ipa"
+          unzip -l TeslaDrug-unsigned.ipa | head -10
 
     artifacts:
-      - out/*.ipa
+      - out/tesladrug-engine.tar.gz
+      - out/TeslaDrug-unsigned.ipa
