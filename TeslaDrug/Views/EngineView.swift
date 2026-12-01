@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct EngineView: View {
     @EnvironmentObject private var engine: EngineController
@@ -20,6 +21,7 @@ struct EngineView: View {
                 }
                 .padding(15)
             }
+            .scrollDismissesKeyboard(.immediately)
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("本机引擎")
             .navigationBarTitleDisplayMode(.inline)
@@ -30,6 +32,13 @@ struct EngineView: View {
                     } label: {
                         Image(systemName: showChecks ? "checklist.checked" : "checklist")
                             .font(.system(size: 13, weight: .semibold))
+                    }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("收起键盘") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                        to: nil, from: nil, for: nil)
                     }
                 }
             }
