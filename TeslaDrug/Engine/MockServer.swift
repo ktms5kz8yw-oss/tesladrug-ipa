@@ -61,16 +61,28 @@ final class MockServer {
     // MARK: 生命周期
 
     /// 从 app bundle 里读 cert.p12，拿到 TLS 服务端身份。
-    static func loadIdentity() -> SecIdentity? {
-        guard let url = Bundle.main.url(forResource: "cert", withExtension: "p12"),
-              let data = try? Data(contentsOf: url) else { return nil }
+    /// 返回失败原因，好让界面直接显示是"没打进包"还是"导入失败"。
+    static func loadIdentity() -> (identity: SecIdentity?, error: String?) {
+        guard let url = Bundle.main.url(forResource: "cert", withExtension: "p12") else {
+            return (nil, "cert.p12 不在 app bundle 里（构建时没拷进去）")
+        }
+        guard let data = try? Data(contentsOf: url) else {
+            return (nil, "cert.p12 读取失败")
+        }
         let opts = [kSecImportExportPassphrase as String: "tesladrug"] as CFDictionary
         var items: CFArray?
-        guard SecPKCS12Import(data as CFData, opts, &items) == errSecSuccess,
-              let arr = items as? [[String: Any]],
+        let status = SecPKCS12Import(data as CFData, opts, &items)
+        guard status == errSecSuccess else {
+            // 常见原因：p12 用了 iOS 不认的加密算法（openssl 3 默认 AES），
+            // 要用 -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES 重新导出
+            return (nil, "SecPKCS12Import 失败 OSStatus=\(status)（p12 加密算法 iOS 不认？）")
+        }
+        guard let arr = items as? [[String: Any]],
               let first = arr.first,
-              let raw = first[kSecImportItemIdentity as String] else { return nil }
-        return (raw as! SecIdentity)
+              let raw = first[kSecImportItemIdentity as String] else {
+            return (nil, "p12 里没有身份（证书+私钥不成对）")
+        }
+        return ((raw as! SecIdentity), nil)
     }
 
     func start(port: UInt16) {
@@ -84,9 +96,10 @@ final class MockServer {
             let params: NWParameters
             if port == 443 || port == 8443 || port == 9443 {
                 // 443 类端口按 HTTPS 处理：车机发的是 TLS ClientHello
-                guard let identity = Self.loadIdentity(),
+                let loaded = Self.loadIdentity()
+                guard let identity = loaded.identity,
                       let secId = sec_identity_create(identity) else {
-                    onStateChange?(false, "TLS 证书加载失败（cert.p12 没打进包？）")
+                    onStateChange?(false, loaded.error ?? "TLS 身份创建失败")
                     return
                 }
                 let tls = NWProtocolTLS.Options()
