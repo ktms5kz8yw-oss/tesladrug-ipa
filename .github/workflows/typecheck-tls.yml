@@ -1,0 +1,59 @@
+name: typecheck-tls
+
+# 在 Linux 上只做类型检查，验证 TLS 相关代码的 API 用法是否正确。
+# 不链接、不产出二进制，纯粹为了在 Codemagic 卡住时先确认代码没写错。
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'TeslaDrug/Engine/MockServer.swift'
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift 5.8
+        run: |
+          set -eux
+          cd /opt
+          sudo curl -fsSL -o s58.tgz https://download.swift.org/swift-5.8-release/ubuntu2204/swift-5.8-RELEASE/swift-5.8-RELEASE-ubuntu22.04.tar.gz
+          sudo tar xzf s58.tgz && sudo mv swift-5.8-RELEASE-ubuntu22.04 swift58
+          /opt/swift58/usr/bin/swiftc --version
+
+      - name: iOS SDK
+        run: |
+          set -eux
+          git clone --depth 1 https://github.com/theos/sdks.git /opt/sdks
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          sudo find $SDK -name '*.swiftinterface' -print0 | \
+            sudo xargs -0 sed -i 's|^// swift-compiler-version:.*|// swift-compiler-version: Swift version 5.8 (swift-5.8-RELEASE)|'
+          sudo mv /opt/swift58/usr/lib/swift/CoreFoundation /opt/swift58/usr/lib/swift/_cf || true
+          sudo rm -f $SDK/usr/include/dispatch/module.modulemap || true
+
+      - name: 类型检查（Payload + MockServer + DNSSink 的 TLS 部分）
+        run: |
+          export PATH=/opt/swift58/usr/bin:$PATH
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          set +e
+          swiftc -typecheck \
+            -sdk "$SDK" \
+            -target arm64-apple-ios16.0 \
+            -swift-version 5 \
+            TeslaDrug/Engine/Payload.swift \
+            TeslaDrug/Engine/MockServer.swift \
+            > tc.log 2>&1
+          RC=$?
+          set -e
+          echo "typecheck exit=$RC"
+          if [ $RC -ne 0 ]; then
+            echo "############### error 行 ###############"
+            grep -E "error:" tc.log | head -30 || echo "(no error lines)"
+            echo "############### 尾部 ###############"
+            tail -30 tc.log
+            exit 1
+          fi
+          echo "类型检查通过，TLS API 用法没问题"
