@@ -146,11 +146,13 @@ final class DNSSink {
 
     private func forward(_ query: Data, to upstream: IPv4, replyTo conn: NWConnection, name: String) {
         let params = NWParameters.udp
-        let upConn = NWConnection(host: .ipv4(upstream),
+        // NWEndpoint.Host.ipv4 要的是 Network 框架的 IPv4Address，
+        // 不是我们自己的 IPv4 结构体，这里直接用字符串构造 Host。
+        let upConn = NWConnection(host: NWEndpoint.Host(upstream.description),
                                   port: NWEndpoint.Port(rawValue: 53)!,
                                   using: params)
         let client = MockServer.peerIP(conn)
-        upConn.stateUpdateHandler = { state in
+        upConn.stateUpdateHandler = { (state: NWConnection.State) in
             if case .ready = state {
                 upConn.send(content: query, completion: .contentProcessed { _ in })
                 upConn.receiveMessage { data, _, _, err in
