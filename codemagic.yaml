@@ -1,9 +1,8 @@
 # Codemagic 构建配置 —— 不需要证书、不需要开发者账号
 # 输出：TeslaDrug-unsigned.ipa（未签名，巨魔 TrollStore 会自己重签）
 #
-# 关键：.app 里的 Info.plist 必须用**字面量**，不能带 Xcode 的 $(VAR)。
-# 之前直接把源 Info.plist 拷进去，CFBundleExecutable 还写着 $(EXECUTABLE_NAME)，
-# 巨魔一解析就报 "Unable to locate main binary inside app bundle"（303）。
+# 注意：这个文件里不要出现 heredoc 内嵌 XML —— 那会破坏 YAML 的块缩进。
+# 干净的 Info.plist 放在仓库的 build/Info.plist，构建时直接拷贝。
 
 workflows:
   ios-unsigned:
@@ -32,76 +31,10 @@ workflows:
           rm -rf out
           APP="out/Payload/TeslaDrug.app"
           mkdir -p "$APP"
-
-          # 干净的 Info.plist：所有键都是字面量，没有 $(VAR)
-          cat > "$APP/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>CFBundleDevelopmentRegion</key>
-	<string>zh_CN</string>
-	<key>CFBundleDisplayName</key>
-	<string>TeslaDrug</string>
-	<key>CFBundleExecutable</key>
-	<string>TeslaDrug</string>
-	<key>CFBundleIdentifier</key>
-	<string>com.tesladrug.app</string>
-	<key>CFBundleInfoDictionaryVersion</key>
-	<string>6.0</string>
-	<key>CFBundleName</key>
-	<string>TeslaDrug</string>
-	<key>CFBundlePackageType</key>
-	<string>APPL</string>
-	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
-	<key>CFBundleVersion</key>
-	<string>1</string>
-	<key>LSRequiresIPhoneOS</key>
-	<true/>
-	<key>MinimumOSVersion</key>
-	<string>16.0</string>
-	<key>UIApplicationSceneManifest</key>
-	<dict>
-		<key>UIApplicationSupportsMultipleScenes</key>
-		<false/>
-	</dict>
-	<key>UILaunchScreen</key>
-	<dict/>
-	<key>UIRequiredDeviceCapabilities</key>
-	<array>
-		<string>arm64</string>
-	</array>
-	<key>UISupportedInterfaceOrientations</key>
-	<array>
-		<string>UIInterfaceOrientationPortrait</string>
-	</array>
-	<key>UIUserInterfaceStyle</key>
-	<string>Dark</string>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>audio</string>
-	</array>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>TeslaDrug 需要在本机启动配置应答服务，并访问局域网内的车机与看板。</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_http._tcp</string>
-	</array>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsArbitraryLoads</key>
-		<true/>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
-</dict>
-</plist>
-PLIST
-
-          echo "=== Info.plist 校验 ==="
-          plutil -lint "$APP/Info.plist" || true
-          plutil -p "$APP/Info.plist" | head -20 || true
+          cp build/Info.plist "$APP/Info.plist"
+          echo "--- Info.plist 校验 ---"
+          plutil -lint "$APP/Info.plist"
+          plutil -p "$APP/Info.plist" | head -12
 
           echo "=== 编译 ==="
           swiftc \
@@ -138,7 +71,6 @@ PLIST
           echo "=== 产物检查 ==="
           file "$APP/TeslaDrug"
           ls -la "$APP"
-          echo "--- CFBundleExecutable 指向的文件存在吗 ---"
           EXE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
           echo "CFBundleExecutable=$EXE"
           test -f "$APP/$EXE" && echo "主二进制存在 OK" || { echo "主二进制缺失，失败"; exit 1; }
@@ -148,7 +80,7 @@ PLIST
           cd out
           rm -f TeslaDrug-unsigned.ipa
           zip -qry TeslaDrug-unsigned.ipa Payload
-          echo "--- ipa 里有什么 ---"
+          echo "--- ipa 内容 ---"
           unzip -l TeslaDrug-unsigned.ipa | head -20
           ls -lh
           echo "OK: $CM_BUILD_DIR/out/TeslaDrug-unsigned.ipa"
