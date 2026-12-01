@@ -148,10 +148,29 @@ final class MockServer {
     private func accept(_ conn: NWConnection) {
         let key = ObjectIdentifier(conn)
         connections[key] = conn
+        let isTLS = (port == 443 || port == 8443 || port == 9443)
+        let peer = Self.peerIP(conn)
         conn.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
             switch state {
-            case .failed, .cancelled:
-                self?.connections.removeValue(forKey: key)
+            case .ready:
+                // TLS 端口上 .ready 意味着握手完成；随后应该有 HTTP 请求进来。
+                if isTLS {
+                    self.onRecord?(HitRecord(ts: Date(), kind: .nearMiss, method: "TLS",
+                                             path: "握手成功", host: "", client: peer,
+                                             bytes: 0, checksum: "",
+                                             note: "证书被接受，等 HTTP 请求"))
+                }
+            case .failed(let err):
+                self.connections.removeValue(forKey: key)
+                if isTLS {
+                    self.onRecord?(HitRecord(ts: Date(), kind: .nearMiss, method: "TLS",
+                                             path: "握手失败", host: "", client: peer,
+                                             bytes: 0, checksum: "",
+                                             note: err.localizedDescription))
+                }
+            case .cancelled:
+                self.connections.removeValue(forKey: key)
             default:
                 break
             }
