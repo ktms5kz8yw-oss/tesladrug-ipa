@@ -24,6 +24,7 @@ workflows:
           mkdir -p "$APP"
           cp build/Info.plist "$APP/Info.plist"
           cp build/cert.p12 "$APP/cert.p12"
+          test -f "$APP/cert.p12" && echo "cert.p12 已打包 ($(stat -f%z "$APP/cert.p12") 字节)" || { echo "!!!! cert.p12 缺失，TLS 会失败"; exit 1; }
           plutil -lint "$APP/Info.plist"
           plutil -p "$APP/Info.plist" | head -12
           ls -l "$APP"
