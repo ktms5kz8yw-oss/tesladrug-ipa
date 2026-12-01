@@ -1,0 +1,76 @@
+name: build-engine-c
+
+# 在 Linux 上交叉编译出 arm64 iOS 可执行文件（纯 C，不依赖 Swift 运行时）
+# 产物：tesladrug-engine（拷到越狱手机里用 root 跑）
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'engine-c/**'
+      - '.github/workflows/build-engine-c.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 装依赖
+        run: |
+          set -x
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld ldid file
+          clang --version
+          ldid --version 2>&1 | head -2 || true
+
+      - name: 取 iOS SDK
+        run: |
+          set -x
+          git clone --depth 1 https://github.com/theos/sdks.git /opt/sdks
+          ls -d /opt/sdks/iPhoneOS*.sdk
+
+      - name: 交叉编译
+        run: |
+          set -x
+          SDK=/opt/sdks/iPhoneOS16.5.sdk
+          clang \
+            -target arm64-apple-ios16.0 \
+            -isysroot "$SDK" \
+            -O2 \
+            -Wall \
+            -fuse-ld=lld \
+            -Wl,-platform_version -Wl,ios -Wl,16.0 -Wl,16.0 \
+            -o out/tesladrug-engine \
+            engine-c/engine.c
+          RC=$?
+          echo "clang exit=$RC"
+          if [ $RC -ne 0 ]; then
+            echo "############### 编译失败 ###############"
+            exit 1
+          fi
+          file out/tesladrug-engine || true
+          ls -lh out/tesladrug-engine || true
+
+      - name: 签名 + 检查
+        run: |
+          set -x
+          ldid -S out/tesladrug-engine || echo "ldid 签名失败（越狱环境通常也能跑）"
+          lipo -info out/tesladrug-engine 2>/dev/null || true
+          otool -l out/tesladrug-engine 2>/dev/null | grep -A4 LC_BUILD_VERSION | head -12 || true
+          file out/tesladrug-engine
+
+      - name: 打 tar.gz
+        run: |
+          set -x
+          cd out
+          tar czf tesladrug-engine.tar.gz tesladrug-engine
+          ls -lh
+          sha256sum tesladrug-engine || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-c
+          path: out/tesladrug-engine.tar.gz
+          if-no-files-found: error
