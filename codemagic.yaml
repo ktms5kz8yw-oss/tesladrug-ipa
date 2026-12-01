@@ -1,78 +1,37 @@
-# Codemagic 构建配置
+# Codemagic 构建配置 —— 只编 App（TeslaDrug-unsigned.ipa）
 #
-# 产出两个东西：
-#   1. tesladrug-engine.tar.gz —— 越狱手机上以 root 跑的引擎（DNS 53 + HTTP 4567）
-#   2. TeslaDrug-unsigned.ipa  —— App 界面（巨魔安装）
-#
-# 都不需要证书、不需要开发者账号。
+# 引擎已经用 GitHub Actions 单独编好了（C 版），这里不再重复，
+# 避免引擎那步失败拖累 App 出包。
 
 workflows:
   ios-unsigned:
     name: TeslaDrug unsigned ipa
     instance_type: mac_mini_m2
-    max_build_duration: 40
+    max_build_duration: 30
     environment:
       xcode: latest
     scripts:
-      # ─────────────── 1. root 引擎（命令行，最先编，最要紧）───────────────
-      - name: Build root engine
-        script: |
-          set -uo pipefail
-          cd "$CM_BUILD_DIR"
-          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          echo "SDK=$SDK"
-          mkdir -p out
-
-          swiftc \
-            -sdk "$SDK" \
-            -target arm64-apple-ios16.0 \
-            -swift-version 5 \
-            -module-name tesladrug_engine \
-            -O \
-            -o out/tesladrug-engine \
-            engine-cli/main.swift \
-            -framework Foundation \
-            -framework Network \
-            -framework CryptoKit \
-            -Xlinker -rpath -Xlinker /usr/lib/swift \
-            > engine-build.log 2>&1
-          RC=$?
-
-          if [ $RC -ne 0 ]; then
-            echo "############### 引擎编译失败 ###############"
-            grep -E "error:" engine-build.log | head -40 || echo "(no error lines)"
-            tail -40 engine-build.log
-            exit 1
-          fi
-
-          file out/tesladrug-engine
-          ls -lh out/tesladrug-engine
-
-          echo "=== ad-hoc 签名 ==="
-          codesign -f -s - out/tesladrug-engine || true
-          codesign -dv out/tesladrug-engine 2>&1 | head -5 || true
-
-          echo "=== 打 tar.gz ==="
-          cd out
-          tar czf tesladrug-engine.tar.gz tesladrug-engine
-          ls -lh
-
-      # ─────────────── 2. App 界面 ───────────────
       - name: Build app ipa
         script: |
           set -uo pipefail
           cd "$CM_BUILD_DIR"
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK=$SDK"
 
-          rm -rf appout
-          APP="appout/Payload/TeslaDrug.app"
+          echo "=== 准备 .app ==="
+          rm -rf out
+          APP="out/Payload/TeslaDrug.app"
           mkdir -p "$APP"
           cp build/Info.plist "$APP/Info.plist"
           plutil -lint "$APP/Info.plist"
+          plutil -p "$APP/Info.plist" | head -12
 
+          echo "=== 源文件 ==="
           SRCS=$(find TeslaDrug -name '*.swift' | sort)
-          echo "源文件数：$(echo "$SRCS" | wc -l | tr -d ' ')"
+          echo "$SRCS"
+          echo "文件数：$(echo "$SRCS" | wc -l | tr -d ' ')"
 
+          echo "=== 编译 ==="
           swiftc \
             -sdk "$SDK" \
             -target arm64-apple-ios16.0 \
@@ -95,19 +54,20 @@ workflows:
             exit 1
           fi
 
+          echo "=== 产物 ==="
           file "$APP/TeslaDrug"
+          ls -la "$APP"
           EXE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
-          test -f "$APP/$EXE" && echo "主二进制 OK: $EXE" || { echo "主二进制缺失"; exit 1; }
+          echo "CFBundleExecutable=$EXE"
+          test -f "$APP/$EXE" && echo "主二进制 OK" || { echo "主二进制缺失"; exit 1; }
 
+          echo "=== 签名 + 打包 ==="
           codesign -f -s - "$APP" || true
-          cd appout
+          cd out
           zip -qry TeslaDrug-unsigned.ipa Payload
-          mv TeslaDrug-unsigned.ipa "$CM_BUILD_DIR/out/"
-          cd "$CM_BUILD_DIR/out"
-          echo "--- out 目录 ---"
-          ls -lh
-          unzip -l TeslaDrug-unsigned.ipa | head -10
+          echo "--- ipa 内容 ---"
+          unzip -l TeslaDrug-unsigned.ipa | head -12
+          ls -lh TeslaDrug-unsigned.ipa
 
     artifacts:
-      - out/tesladrug-engine.tar.gz
-      - out/TeslaDrug-unsigned.ipa
+      - out/*.ipa
