@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Security
 
 /// 一条命中 / 未命中记录。
 struct HitRecord: Identifiable, Equatable {
@@ -59,6 +60,19 @@ final class MockServer {
 
     // MARK: 生命周期
 
+    /// 从 app bundle 里读 cert.p12，拿到 TLS 服务端身份。
+    static func loadIdentity() -> SecIdentity? {
+        guard let url = Bundle.main.url(forResource: "cert", withExtension: "p12"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        let opts = [kSecImportExportPassphrase as String: "tesladrug"] as CFDictionary
+        var items: CFArray?
+        guard SecPKCS12Import(data as CFData, opts, &items) == errSecSuccess,
+              let arr = items as? [[String: Any]],
+              let first = arr.first,
+              let raw = first[kSecImportItemIdentity as String] else { return nil }
+        return (raw as! SecIdentity)
+    }
+
     func start(port: UInt16) {
         stop()
         self.port = port
@@ -67,7 +81,21 @@ final class MockServer {
             return
         }
         do {
-            let params = NWParameters.tcp
+            let params: NWParameters
+            if port == 443 || port == 8443 || port == 9443 {
+                // 443 类端口按 HTTPS 处理：车机发的是 TLS ClientHello
+                guard let identity = Self.loadIdentity(),
+                      let secId = sec_identity_create(identity) else {
+                    onStateChange?(false, "TLS 证书加载失败（cert.p12 没打进包？）")
+                    return
+                }
+                let tls = NWProtocolTLS.Options()
+                sec_protocol_options_set_local_identity(tls.securityProtocolOptions, secId)
+                sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+                params = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+            } else {
+                params = NWParameters.tcp
+            }
             params.allowLocalEndpointReuse = true
             params.acceptLocalOnly = false
             let l = try NWListener(using: params, on: nwPort)
