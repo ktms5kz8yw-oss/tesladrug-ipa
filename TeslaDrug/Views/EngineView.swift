@@ -128,7 +128,7 @@ struct EngineView: View {
                 Text("8899").tag(UInt16(8899))
             }
             .pickerStyle(.segmented)
-            .onChange(of: engine.mockPort) { _, _ in
+            .onChange(of: engine.mockPort) { _ in
                 if engine.mockRunning { engine.startMock() }
             }
         }
@@ -198,7 +198,7 @@ struct EngineView: View {
                 Text("5353（测试）").tag(UInt16(5353))
             }
             .pickerStyle(.segmented)
-            .onChange(of: engine.dnsPort) { _, _ in
+            .onChange(of: engine.dnsPort) { _ in
                 if engine.dnsRunning { engine.startDNS() }
             }
         }
