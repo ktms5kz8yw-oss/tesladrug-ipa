@@ -25,9 +25,15 @@ final class EngineController: ObservableObject {
     @Published var mockPort: UInt16 = 4567
     @Published var dnsPort: UInt16 = 53
     @Published var answerIP: String
-    @Published var upstream: String = "223.5.5.5"
-    @Published var redirectSuffixes: String = ".teslamotors.com"
-    @Published var redirectHosts: String = "mothership.vn.teslamotors.com"
+    @Published var upstream: String = "223.5.5.5" {
+        didSet { defaults.set(upstream, forKey: Self.upstreamKey) }
+    }
+    @Published var redirectSuffixes: String = ".teslamotors.com" {
+        didSet { defaults.set(redirectSuffixes, forKey: Self.suffixKey) }
+    }
+    @Published var redirectHosts: String = "mothership.vn.teslamotors.com" {
+        didSet { defaults.set(redirectHosts, forKey: Self.hostsKey) }
+    }
 
     // 车机
     @Published private(set) var scanning = false
@@ -37,18 +43,33 @@ final class EngineController: ObservableObject {
     let dns = DNSSink()
 
     private static let payloadKey = "tesladrug.payload"
+    private static let hostsKey = "tesladrug.hosts"
+    private static let suffixKey = "tesladrug.suffix"
+    private static let upstreamKey = "tesladrug.upstream"
+    private let defaults = UserDefaults.standard
     private let maxRecords = 400
 
     init() {
         let ip = NetInfo.preferredAnswerIP() ?? "172.20.10.1"
         answerIP = ip
 
-        if let data = UserDefaults.standard.data(forKey: Self.payloadKey),
+        if let data = defaults.data(forKey: Self.payloadKey),
            let fields = try? JSONDecoder().decode([PayloadField].self, from: data),
            !fields.isEmpty {
             payload = FeaturePayload(fields: fields, template: .compact9)
         } else {
             payload = .make(.compact9)
+        }
+
+        // 上次填过的劫持域名要留住，不然重开 App 又要重填一遍
+        if let h = defaults.string(forKey: Self.hostsKey), !h.isEmpty {
+            redirectHosts = h
+        }
+        if let s = defaults.string(forKey: Self.suffixKey) {
+            redirectSuffixes = s
+        }
+        if let u = defaults.string(forKey: Self.upstreamKey), !u.isEmpty {
+            upstream = u
         }
 
         wire()
