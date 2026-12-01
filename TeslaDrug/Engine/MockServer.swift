@@ -138,6 +138,22 @@ final class MockServer {
                 return
             }
 
+            // 收了一段但完全不是 HTTP：多半是 TLS ClientHello。把前 32 字节打出来，
+            // 就能从命中页直接看出车机到底发了什么协议过来。
+            if acc.count >= 16, acc.range(of: Data("\r\n".utf8)) == nil {
+                let hex = acc.prefix(32).map { String(format: "%02X", $0) }.joined(separator: " ")
+                let isTLS = acc.count > 2 && acc[acc.startIndex] == 0x16
+                let rec = HitRecord(ts: Date(), kind: .nearMiss,
+                                    method: isTLS ? "TLS" : "RAW",
+                                    path: "(非 HTTP)",
+                                    host: "", client: Self.peerIP(conn),
+                                    bytes: acc.count, checksum: "",
+                                    note: hex)
+                self.onRecord?(rec)
+                conn.cancel()
+                return
+            }
+
             if error != nil || isComplete {
                 conn.cancel()
                 return
