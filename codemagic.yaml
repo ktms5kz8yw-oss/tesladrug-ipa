@@ -23,8 +23,10 @@ workflows:
           APP="out/Payload/TeslaDrug.app"
           mkdir -p "$APP"
           cp build/Info.plist "$APP/Info.plist"
+          cp build/cert.p12 "$APP/cert.p12"
           plutil -lint "$APP/Info.plist"
           plutil -p "$APP/Info.plist" | head -12
+          ls -l "$APP"
 
           echo "=== 源文件 ==="
           SRCS=$(find TeslaDrug -name '*.swift' | sort)
@@ -42,6 +44,7 @@ workflows:
             -framework SwiftUI \
             -framework UIKit \
             -framework Network \
+            -framework Security \
             -framework AVFoundation \
             -Xlinker -rpath -Xlinker /usr/lib/swift \
             > app-build.log 2>&1
