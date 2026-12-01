@@ -227,14 +227,25 @@ final class MockServer {
             return
         }
 
+        // 不是配置路径：一律回 200 + {}，让车机的连通性探测认为服务正常，
+        // 不至于因为一个 404 就判定"没网"然后断开 Wi-Fi。仍然记一条 NEAR_MISS
+        // 便于看出车机到底在请求什么。
         let looksFeature = pathOnly.lowercased().contains("feature")
-        respond(conn,
-                status: looksFeature ? "404 Not Found" : "404 Not Found",
-                note: looksFeature ? "路径含 feature 但没命中" : "未命中",
-                req: req,
-                client: client,
-                kind: looksFeature ? .nearMiss : .nearMiss,
-                done: done)
+        let body = Data("{}".utf8)
+        let head = "HTTP/1.1 200 OK\r\n"
+            + "Content-Type: application/json\r\n"
+            + "Content-Length: \(body.count)\r\n"
+            + "Cache-Control: no-store\r\n"
+            + "Connection: keep-alive\r\n"
+            + "\r\n"
+        var out = Data(head.utf8)
+        out.append(body)
+        conn.send(content: out, completion: .contentProcessed { _ in
+            self.record(looksFeature ? .nearMiss : .nearMiss, req, client: client,
+                        bytes: 2, checksum: "",
+                        note: looksFeature ? "路径含 feature 但没命中，回了 200" : "非配置路径，回了 200")
+            done()
+        })
     }
 
     private func respond(_ conn: NWConnection, status: String, note: String,
