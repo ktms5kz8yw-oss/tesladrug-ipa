@@ -133,6 +133,7 @@ struct EngineView: View {
 
             Picker("端口", selection: $engine.mockPort) {
                 Text("4567（原版）").tag(UInt16(4567))
+                Text("80").tag(UInt16(80))
                 Text("443").tag(UInt16(443))
                 Text("8080").tag(UInt16(8080))
                 Text("8899").tag(UInt16(8899))
